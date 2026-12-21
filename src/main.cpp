@@ -154,12 +154,10 @@ class $modify(YAKPlayLayer, PlayLayer) {
 
     bool init(
         GJGameLevel* level,
-        bool useReplay,
         bool dontCreateObjects
     ) {
         if (!PlayLayer::init(
             level,
-            useReplay,
             dontCreateObjects
         )) {
             return false;
