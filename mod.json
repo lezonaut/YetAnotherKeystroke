@@ -1,0 +1,11 @@
+{
+    "geode": "6.1.0",
+    "gd": {
+        "android": "2.2091"
+    },
+    "id": "yak.yetanotherkeystroke",
+    "name": "YetAnotherKeystroke",
+    "developer": "YAK",
+    "version": "1.0.0",
+    "description": "Minimal dark input overlay for Geometry Dash."
+}
