@@ -1,268 +1,197 @@
 #include <Geode/Geode.hpp>
-#include <Geode/modify/PlayerObject.hpp>
+#include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
-#include <unordered_map>
+#include <array>
 #include <unordered_set>
 #include <string>
 
 using namespace geode::prelude;
 
-// HUD labels
-static CCLabelBMFont* g_p1Label = nullptr;
-static CCLabelBMFont* g_p2Label = nullptr;
+struct KeyWidget {
+    const char* name;
+    CCLayerColor* panel = nullptr;
+    CCLabelBMFont* label = nullptr;
+    std::unordered_set<int> held;
+    unsigned int clicks = 0;
+};
 
-// HUD backgrounds
-static CCLayerColor* g_p1Panel = nullptr;
-static CCLayerColor* g_p2Panel = nullptr;
+static std::array<KeyWidget, 8> g_keys{{
+    {"SHIFT"},
+    {"CTRL"},
+    {"W"},
+    {"A"},
+    {"S"},
+    {"D"},
+    {"SPACE"},
+    {"UP"}
+}};
 
-// Click counters
-static unsigned int g_p1Clicks = 0;
-static unsigned int g_p2Clicks = 0;
+static bool g_hudReady = false;
 
-// Track held buttons independently for each player
-static std::unordered_map<
-    PlayerObject*,
-    std::unordered_set<int>
-> g_heldButtons;
-
-// Refresh HUD
-static void refreshHUD() {
-    auto play = PlayLayer::get();
-
-    if (!play) return;
-
-    bool p1Pressed = false;
-    bool p2Pressed = false;
-
-    if (play->m_player1) {
-        p1Pressed = !g_heldButtons[play->m_player1].empty();
+static int getKeyIndex(enumKeyCodes key) {
+    switch (key) {
+        case KEY_Shift:   return 0;
+        case KEY_Control: return 1;
+        case KEY_W:       return 2;
+        case KEY_A:       return 3;
+        case KEY_S:       return 4;
+        case KEY_D:       return 5;
+        case KEY_Space:   return 6;
+        case KEY_Up:      return 7;
+        default:          return -1;
     }
+}
 
-    if (play->m_player2) {
-        p2Pressed = !g_heldButtons[play->m_player2].empty();
-    }
+static void refreshKey(int index) {
+    if (index < 0 || index >= static_cast<int>(g_keys.size()))
+        return;
 
-    // P1
-    if (g_p1Label) {
+    auto& key = g_keys[index];
+    bool active = !key.held.empty();
+
+    if (key.label) {
         std::string text =
-            "P1  " + std::to_string(g_p1Clicks);
+            std::string(key.name) + "  " +
+            std::to_string(key.clicks);
 
-        g_p1Label->setString(text.c_str());
-
-        g_p1Label->setColor(
-            p1Pressed
+        key.label->setString(text.c_str());
+        key.label->setColor(
+            active
                 ? ccColor3B{90, 220, 150}
-                : ccColor3B{175, 180, 190}
+                : ccColor3B{190, 195, 205}
         );
     }
 
-    if (g_p1Panel) {
-        g_p1Panel->setColor(
-            p1Pressed
-                ? ccColor3B{30, 65, 48}
-                : ccColor3B{30, 33, 40}
-        );
-    }
-
-    // P2
-    if (g_p2Label) {
-        std::string text =
-            "P2  " + std::to_string(g_p2Clicks);
-
-        g_p2Label->setString(text.c_str());
-
-        g_p2Label->setColor(
-            p2Pressed
-                ? ccColor3B{90, 220, 150}
-                : ccColor3B{175, 180, 190}
-        );
-    }
-
-    if (g_p2Panel) {
-        g_p2Panel->setColor(
-            p2Pressed
+    if (key.panel) {
+        key.panel->setColor(
+            active
                 ? ccColor3B{30, 65, 48}
                 : ccColor3B{30, 33, 40}
         );
     }
 }
 
-// Register gameplay input
-static void registerInput(
-    PlayerObject* player,
-    PlayerButton button,
-    bool down
-) {
-    auto play = PlayLayer::get();
+static void resetKeys() {
+    for (auto& key : g_keys) {
+        key.panel = nullptr;
+        key.label = nullptr;
+        key.held.clear();
+        key.clicks = 0;
+    }
 
-    if (!play || !player) return;
+    g_hudReady = false;
+}
 
-    bool isP1 = player == play->m_player1;
-    bool isP2 = player == play->m_player2;
+static void registerKey(enumKeyCodes keyCode, bool down, bool repeat) {
+    if (!PlayLayer::get() || !g_hudReady)
+        return;
 
-    if (!isP1 && !isP2) return;
+    int index = getKeyIndex(keyCode);
 
-    int buttonID = static_cast<int>(button);
+    if (index < 0)
+        return;
 
-    auto& held = g_heldButtons[player];
+    auto& key = g_keys[index];
+    int code = static_cast<int>(keyCode);
 
     if (down) {
-        // Count only a new press, not a repeated press.
-        auto result = held.insert(buttonID);
+        auto result = key.held.insert(code);
 
-        if (result.second) {
-            if (isP1) {
-                ++g_p1Clicks;
-            }
-            else if (isP2) {
-                ++g_p2Clicks;
-            }
-        }
+        if (result.second && !repeat)
+            ++key.clicks;
     }
     else {
-        held.erase(buttonID);
+        key.held.erase(code);
     }
 
-    refreshHUD();
+    refreshKey(index);
 }
 
-// PlayerObject hooks
-class $modify(YAKPlayer, PlayerObject) {
+class $modify(YAKKeyboardDispatcher, CCKeyboardDispatcher) {
+    bool dispatchKeyboardMSG(
+        enumKeyCodes key,
+        bool down,
+        bool repeat,
+        double timestamp
+    ) {
+        bool result = CCKeyboardDispatcher::dispatchKeyboardMSG(
+            key,
+            down,
+            repeat,
+            timestamp
+        );
 
-    bool pushButton(PlayerButton button) {
-        bool result =
-            PlayerObject::pushButton(button);
-
-        registerInput(this, button, true);
-
-        return result;
-    }
-
-    bool releaseButton(PlayerButton button) {
-        bool result =
-            PlayerObject::releaseButton(button);
-
-        registerInput(this, button, false);
+        registerKey(key, down, repeat);
 
         return result;
     }
 };
 
-// PlayLayer hooks
 class $modify(YAKPlayLayer, PlayLayer) {
-
-    bool init(
-        GJGameLevel* level,
-        bool dontCreateObjects
-    ) {
-        if (!PlayLayer::init(
-            level,
-            dontCreateObjects
-        )) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects))
             return false;
-        }
 
-        // Reset statistics
-        g_p1Clicks = 0;
-        g_p2Clicks = 0;
-        g_heldButtons.clear();
+        resetKeys();
 
-        // Reset HUD pointers
-        g_p1Label = nullptr;
-        g_p2Label = nullptr;
-        g_p1Panel = nullptr;
-        g_p2Panel = nullptr;
+        auto size = CCDirector::sharedDirector()->getWinSize();
 
-        auto size =
-            CCDirector::sharedDirector()->getWinSize();
+        // HUD anchor: upper-left area.
+        const float startX = 14.f;
+        const float startY = size.height - 48.f;
 
-        // P1 background
-        g_p1Panel = CCLayerColor::create(
-            {30, 33, 40, 210},
-            100.f,
-            28.f
-        );
+        // SHIFT above W; CTRL/A/S/D; SPACE and UP below.
+        const std::array<CCPoint, 8> positions{{
+            {startX,        startY},
+            {startX,        startY - 36.f},
+            {startX + 48.f, startY},
+            {startX + 48.f, startY - 36.f},
+            {startX + 96.f, startY - 36.f},
+            {startX + 144.f, startY - 36.f},
+            {startX + 48.f, startY - 72.f},
+            {startX + 104.f, startY - 72.f}
+        }};
 
-        if (g_p1Panel) {
-            g_p1Panel->setAnchorPoint({0.f, 0.f});
+        for (int i = 0; i < static_cast<int>(g_keys.size()); ++i) {
+            auto& key = g_keys[i];
 
-            g_p1Panel->setPosition({
-                size.width - 115.f,
-                size.height - 43.f
-            });
+            key.panel = CCLayerColor::create(
+                {30, 33, 40, 220},
+                46.f,
+                28.f
+            );
 
-            this->addChild(g_p1Panel, 9999);
+            if (!key.panel)
+                continue;
 
-            // P1 text
-            g_p1Label = CCLabelBMFont::create(
-                "P1  0",
+            key.panel->setAnchorPoint({0.f, 0.f});
+            key.panel->setPosition(positions[i]);
+            this->addChild(key.panel, 9999);
+
+            key.label = CCLabelBMFont::create(
+                key.name,
                 "bigFont.fnt"
             );
 
-            if (g_p1Label) {
-                g_p1Label->setAnchorPoint({0.f, 0.5f});
-                g_p1Label->setPosition({9.f, 14.f});
-                g_p1Label->setScale(0.42f);
-                g_p1Label->setColor({175, 180, 190});
-
-                g_p1Panel->addChild(g_p1Label);
+            if (key.label) {
+                key.label->setAnchorPoint({0.5f, 0.5f});
+                key.label->setPosition({23.f, 14.f});
+                key.label->setScale(0.32f);
+                key.label->setColor({190, 195, 205});
+                key.panel->addChild(key.label);
             }
         }
 
-        // P2 background
-        g_p2Panel = CCLayerColor::create(
-            {30, 33, 40, 210},
-            100.f,
-            28.f
-        );
+        g_hudReady = true;
 
-        if (g_p2Panel) {
-            g_p2Panel->setAnchorPoint({0.f, 0.f});
-
-            g_p2Panel->setPosition({
-                size.width - 115.f,
-                size.height - 76.f
-            });
-
-            this->addChild(g_p2Panel, 9999);
-
-            // P2 text
-            g_p2Label = CCLabelBMFont::create(
-                "P2  0",
-                "bigFont.fnt"
-            );
-
-            if (g_p2Label) {
-                g_p2Label->setAnchorPoint({0.f, 0.5f});
-                g_p2Label->setPosition({9.f, 14.f});
-                g_p2Label->setScale(0.42f);
-                g_p2Label->setColor({175, 180, 190});
-
-                g_p2Panel->addChild(g_p2Label);
-            }
-        }
-
-        log::info(
-            "YetAnotherKeystroke initialized."
-        );
+        log::info("YetAnotherKeystroke v2 stage 1 initialized.");
 
         return true;
     }
 
     void onQuit() {
-        // Clear pointers before the layer is destroyed
-        g_p1Label = nullptr;
-        g_p2Label = nullptr;
-
-        g_p1Panel = nullptr;
-        g_p2Panel = nullptr;
-
-        g_p1Clicks = 0;
-        g_p2Clicks = 0;
-
-        g_heldButtons.clear();
-
+        resetKeys();
         PlayLayer::onQuit();
     }
 };
